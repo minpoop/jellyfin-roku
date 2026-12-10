@@ -155,14 +155,14 @@ sub adRollShowAdUi()
         return
     end if
 
-    pos = m.top.position
+    playPos = m.top.position
     dur = m.top.duration
     label = "Ad"
-    if dur > 0 then label = label + " · " + adRollFormat(dur - pos)
+    if dur > 0 then label = label + " · " + adRollFormat(dur - playPos)
     m.adRollBadgeText.text = label
     m.adRollBadge.visible = true
 
-    secs = m.adRoll.skipAfter - int(pos)
+    secs = m.adRoll.skipAfter - int(playPos)
     if secs > 0
         m.adRollSkip.text = "Skip in " + secs.toStr()
     else
@@ -187,18 +187,18 @@ sub adRollCheckBreaks()
     end if
 
     breaks = chainLookupReturn(st, "Breaks", [])
-    pos = m.top.position
+    playPos = m.top.position
     nextB = -1#
     nextI = -1
 
     for i = 0 to breaks.count() - 1
         if not m.adRoll.done.DoesExist(i.toStr())
             b = breaks[i] / 10000000#
-            if pos >= b and pos < b + 5
-                adRollStartBreak(i, pos)
+            if playPos >= b and playPos < b + 5
+                adRollStartBreak(i, playPos)
                 return
             end if
-            if b > pos and (nextB < 0 or b < nextB)
+            if b > playPos and (nextB < 0 or b < nextB)
                 nextB = b
                 nextI = i
             end if
@@ -206,7 +206,7 @@ sub adRollCheckBreaks()
     end for
 
     if nextI >= 0
-        secs = int(nextB - pos + 0.999)
+        secs = int(nextB - playPos + 0.999)
         ' Fetch the ads a little early so the break starts quickly.
         if secs <= m.adRoll.warn + 10 then adRollPrefetch(nextI)
         if m.adRoll.warn > 0 and secs <= m.adRoll.warn and not m.osd.visible
@@ -221,10 +221,10 @@ end sub
 
 ' ------------------------------------------------------------ the break
 
-sub adRollStartBreak(index as integer, pos as float)
+sub adRollStartBreak(index as integer, playPos as float)
     m.adRoll.done[index.toStr()] = true
     m.adRoll.breaking = true
-    m.adRoll.resumeAt = pos
+    m.adRoll.resumeAt = playPos
     m.adRollWarn.visible = false
     m.top.control = VideoControl.PAUSE
 

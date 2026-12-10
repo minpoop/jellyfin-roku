@@ -7,10 +7,10 @@ import "pkg:/source/utils/misc.bs"
 '   ads   - the next ad item ids from the rotation
 '   done  - a break was played, so the server won't repeat it
 sub init()
-    m.top.functionName = "run"
+    m.top.functionName = "adRollRun"
 end sub
 
-sub run()
+sub adRollRun()
     deviceId = m.global.device.serverDeviceName
 
     if m.top.mode = "state"
