@@ -1,0 +1,339 @@
+import "pkg:/source/enums/ColorPalette.bs"
+import "pkg:/source/enums/KeyCode.bs"
+import "pkg:/source/enums/MediaPlaybackState.bs"
+import "pkg:/source/enums/String.bs"
+import "pkg:/source/enums/TaskControl.bs"
+import "pkg:/source/enums/VideoControl.bs"
+import "pkg:/source/utils/misc.bs"
+
+' Ad Roll: YouTube-style ads for the Jellyfin Ad Roll server plugin.
+' Imported by VideoPlayerView.bs, so these run inside the video player.
+'
+'  - During an ad (an Ad Roll queue item, or a Cinema Mode pre-roll):
+'    yellow "Ad · 0:07" badge and "Skip in 5" -> "Skip Ad" (press OK).
+'    Other keys are blocked except Back and Play/Pause.
+'  - During a video: yellow markers on the progress bar at each break,
+'    "Ad in 5" before a break, and at the break the ads are put into the
+'    play queue, followed by this video set to resume at the same second.
+
+sub adRollInit()
+    m.adRoll = {
+        isAd: false,
+        itemId: string.EMPTY,
+        state: invalid,
+        done: {},
+        pendingIds: invalid,
+        prefetchFor: -1,
+        breaking: false,
+        resumeAt: 0,
+        skipAfter: 5,
+        warn: 5,
+        skipFocused: false,
+        markersFor: -1,
+        polls: 0
+    }
+
+    current = m.global.queueManager.callFunc("getCurrentItem")
+    if isValid(current)
+        m.adRoll.itemId = chainLookupReturn(current, "id", string.EMPTY)
+        m.adRoll.isAd = chainLookupReturn(current, "adRoll", false) = true
+    end if
+
+    m.adRollBadge = m.top.findNode("adRollBadge")
+    m.adRollBadgeText = m.top.findNode("adRollBadgeText")
+    m.adRollWarn = m.top.findNode("adRollWarn")
+    m.adRollWarnText = m.top.findNode("adRollWarnText")
+    m.adRollSkip = m.top.findNode("adRollSkip")
+    m.adRollSkip.background = ColorPalette.BLACKDD
+    m.adRollSkip.color = ColorPalette.WHITE
+    m.adRollSkip.focusBackground = chainLookupReturn(m.global.session, "user.settings.colorCursor", ColorPalette.HIGHLIGHT)
+    m.adRollSkip.focusColor = ColorPalette.WHITE
+
+    m.adRollMarkers = CreateObject("roSGNode", "Group")
+    m.adRollMarkers.id = "adRollMarkers"
+    if isValid(m.progressBarGroup) then m.progressBarGroup.appendChild(m.adRollMarkers)
+
+    m.adRollTimer = m.top.findNode("adRollTimer")
+    m.adRollTimer.observeField("fire", "adRollTick")
+    m.adRollTimer.control = "start"
+
+    adRollFetchState()
+end sub
+
+' True while an ad is on screen.
+function adRollIsAdNow() as boolean
+    if not isValid(m.adRoll) then return false
+    if m.adRoll.isAd then return true
+    return isValid(m.LoadMetaDataTask) and m.LoadMetaDataTask.isIntro = true
+end function
+
+' ----------------------------------------------------------- server calls
+
+sub adRollFetchState()
+    if m.adRoll.itemId = string.EMPTY then return
+    task = CreateObject("roSGNode", "AdRollTask")
+    task.mode = "state"
+    task.itemId = m.adRoll.itemId
+    task.observeField("finished", "onAdRollState")
+    task.control = TaskControl.RUN
+    m.adRollStateTask = task
+end sub
+
+sub onAdRollState(event as object)
+    task = event.getRoSGNode()
+    data = task.result
+    if not isValid(data) or data.count() = 0 then return
+
+    m.adRoll.state = data
+    m.adRoll.skipAfter = chainLookupReturn(data, "SkipAfterSeconds", 5)
+    m.adRoll.warn = chainLookupReturn(data, "WarningSeconds", 5)
+    for each i in chainLookupReturn(data, "BreaksDone", [])
+        m.adRoll.done[i.toStr()] = true
+    end for
+    m.adRoll.markersFor = -1
+end sub
+
+sub adRollPrefetch(index as integer)
+    if m.adRoll.prefetchFor = index then return
+    m.adRoll.prefetchFor = index
+    m.adRoll.pendingIds = invalid
+
+    task = CreateObject("roSGNode", "AdRollTask")
+    task.mode = "ads"
+    task.count = chainLookupReturn(m.adRoll.state, "AdsPerBreak", 1)
+    task.observeField("finished", "onAdRollAds")
+    task.control = TaskControl.RUN
+    m.adRollAdsTask = task
+end sub
+
+sub onAdRollAds(event as object)
+    task = event.getRoSGNode()
+    m.adRoll.pendingIds = task.ids
+    if m.adRoll.breaking then adRollPlayBreak()
+end sub
+
+sub adRollMarkDone(index as integer)
+    task = CreateObject("roSGNode", "AdRollTask")
+    task.mode = "done"
+    task.index = index
+    task.itemId = m.adRoll.itemId
+    task.control = TaskControl.RUN
+    m.adRollDoneTask = task
+end sub
+
+' --------------------------------------------------------------- ticking
+
+sub adRollTick()
+    if adRollIsAdNow()
+        adRollShowAdUi()
+        return
+    end if
+
+    m.adRollBadge.visible = false
+    m.adRollSkip.visible = false
+
+    ' Every 3 s: refresh the state (also keeps the server from sending its
+    ' own ad breaks to this app).
+    m.adRoll.polls = m.adRoll.polls + 1
+    if m.adRoll.polls mod 6 = 0 then adRollFetchState()
+
+    if isValid(m.adRoll.state) and m.top.duration > 0 and m.adRoll.markersFor <> m.top.duration
+        adRollDrawMarkers()
+    end if
+
+    adRollCheckBreaks()
+end sub
+
+sub adRollShowAdUi()
+    m.adRollWarn.visible = false
+    m.adRollMarkers.visible = false
+
+    playing = isStringEqual(m.top.state, MediaPlaybackState.PLAYING) or isStringEqual(m.top.state, MediaPlaybackState.PAUSED)
+    if not playing
+        m.adRollBadge.visible = false
+        m.adRollSkip.visible = false
+        return
+    end if
+
+    pos = m.top.position
+    dur = m.top.duration
+    label = "Ad"
+    if dur > 0 then label = label + " · " + adRollFormat(dur - pos)
+    m.adRollBadgeText.text = label
+    m.adRollBadge.visible = true
+
+    secs = m.adRoll.skipAfter - int(pos)
+    if secs > 0
+        m.adRollSkip.text = "Skip in " + secs.toStr()
+    else
+        m.adRollSkip.text = "Skip Ad  >>"
+        if not m.adRoll.skipFocused
+            m.adRoll.skipFocused = true
+            ' Highlight only: keys stay with the player, which handles OK.
+            m.adRollSkip.focus = true
+        end if
+    end if
+    m.adRollSkip.visible = true
+end sub
+
+sub adRollCheckBreaks()
+    m.adRollMarkers.visible = true
+    st = m.adRoll.state
+    if not isValid(st) or m.adRoll.breaking then return
+
+    if not isStringEqual(m.top.state, MediaPlaybackState.PLAYING)
+        m.adRollWarn.visible = false
+        return
+    end if
+
+    breaks = chainLookupReturn(st, "Breaks", [])
+    pos = m.top.position
+    nextB = -1#
+    nextI = -1
+
+    for i = 0 to breaks.count() - 1
+        if not m.adRoll.done.DoesExist(i.toStr())
+            b = breaks[i] / 10000000#
+            if pos >= b and pos < b + 5
+                adRollStartBreak(i, pos)
+                return
+            end if
+            if b > pos and (nextB < 0 or b < nextB)
+                nextB = b
+                nextI = i
+            end if
+        end if
+    end for
+
+    if nextI >= 0
+        secs = int(nextB - pos + 0.999)
+        ' Fetch the ads a little early so the break starts quickly.
+        if secs <= m.adRoll.warn + 10 then adRollPrefetch(nextI)
+        if m.adRoll.warn > 0 and secs <= m.adRoll.warn and not m.osd.visible
+            m.adRollWarnText.text = "Ad in " + secs.toStr()
+            m.adRollWarn.visible = true
+            return
+        end if
+    end if
+
+    m.adRollWarn.visible = false
+end sub
+
+' ------------------------------------------------------------ the break
+
+sub adRollStartBreak(index as integer, pos as float)
+    m.adRoll.done[index.toStr()] = true
+    m.adRoll.breaking = true
+    m.adRoll.resumeAt = pos
+    m.adRollWarn.visible = false
+    m.top.control = VideoControl.PAUSE
+
+    adRollMarkDone(index)
+
+    if m.adRoll.prefetchFor <> index then adRollPrefetch(index)
+    if isValid(m.adRoll.pendingIds) then adRollPlayBreak()
+    ' Otherwise onAdRollAds starts it when the ids arrive.
+end sub
+
+sub adRollPlayBreak()
+    if not m.adRoll.breaking then return
+    ids = m.adRoll.pendingIds
+
+    if not isValid(ids) or ids.count() = 0
+        ' No ads to play: carry on with the video.
+        m.adRoll.breaking = false
+        m.top.control = VideoControl.RESUME
+        return
+    end if
+
+    current = m.global.queueManager.callFunc("getCurrentItem")
+    if not isValid(current)
+        m.adRoll.breaking = false
+        m.top.control = VideoControl.RESUME
+        return
+    end if
+
+    items = []
+    for each id in ids
+        items.push({ "id": id, "type": "Video", "adRoll": true, "startingPoint": 0& })
+    end for
+
+    ' The same video again, starting where the viewer left off.
+    resume = current
+    resume.startingPoint = int(m.adRoll.resumeAt) * 10000000&
+    items.push(resume)
+
+    m.global.queueManager.callFunc("insertAfterCurrent", items)
+    m.adRollTimer.control = "stop"
+    m.top.control = VideoControl.STOP
+    m.global.sceneManager.callFunc("clearPreviousScene")
+    m.global.queueManager.callFunc("moveForward")
+    m.global.queueManager.callFunc("playQueue")
+end sub
+
+sub adRollSkipNow()
+    m.adRollTimer.control = "stop"
+    m.top.control = VideoControl.STOP
+
+    queue = m.global.queueManager
+    if queue.callFunc("getPosition") < queue.callFunc("getCount") - 1
+        m.global.sceneManager.callFunc("clearPreviousScene")
+        queue.callFunc("moveForward")
+        queue.callFunc("playQueue")
+    else
+        m.top.backPressed = true
+    end if
+end sub
+
+' Remote keys during an ad. Returns true when the key was handled here.
+function adRollHandleKey(key as string, press as boolean) as boolean
+    if not adRollIsAdNow() then return false
+
+    ' Back leaves playback as usual; Play/Pause still works.
+    if isStringEqual(key, KeyCode.BACK) or isStringEqual(key, KeyCode.PLAY) then return false
+    if not press then return true
+
+    if isStringEqual(key, KeyCode.OK) or isStringEqual(key, KeyCode.FASTFORWRD)
+        if m.adRollSkip.visible and m.top.position >= m.adRoll.skipAfter
+            adRollSkipNow()
+        end if
+    end if
+
+    ' Block seeking and the menu during ads.
+    return true
+end function
+
+' ------------------------------------------------------------- markers
+
+sub adRollDrawMarkers()
+    m.adRollMarkers.removeChildren(m.adRollMarkers.getChildren(-1, 0))
+    m.adRoll.markersFor = m.top.duration
+
+    st = m.adRoll.state
+    dur = m.top.duration
+    if not isValid(st) or dur <= 0 then return
+    if chainLookupReturn(st, "ShowMarkers", true) <> true then return
+    if not isValid(m.progressBarBackground) then return
+
+    width = m.progressBarBackground.width
+    for each ticks in chainLookupReturn(st, "Breaks", [])
+        x = width * (ticks / 10000000#) / dur - 2
+        if x < 0 then x = 0
+        marker = CreateObject("roSGNode", "Rectangle")
+        marker.width = 5
+        marker.height = 18
+        marker.color = "0xFFCC00FF"
+        marker.translation = [x, -3]
+        m.adRollMarkers.appendChild(marker)
+    end for
+end sub
+
+function adRollFormat(seconds as float) as string
+    total = int(seconds + 0.999)
+    if total < 0 then total = 0
+    mins = int(total / 60)
+    secs = total - mins * 60
+    pad = ""
+    if secs < 10 then pad = "0"
+    return mins.toStr() + ":" + pad + secs.toStr()
+end function

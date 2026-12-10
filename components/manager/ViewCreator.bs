@@ -402,7 +402,8 @@ sub onStateChange()
         ' If there is something next in the queue, play it
         if m.global.queueManager.callFunc("getPosition") < m.global.queueManager.callFunc("getCount") - 1
             stillwatchingPopupInactivityTime = chainLookupReturn(m.global.session, "user.settings.stillwatchingPopupInactivityTime", "0")
-            if stillwatchingPopupInactivityTime <> "0"
+            finishedAd = chainLookupReturn(m.global.queueManager.callFunc("getCurrentItem"), "adRoll", false) = true
+            if stillwatchingPopupInactivityTime <> "0" and not finishedAd
                 stillwatchingPopupInactivityTime = stillwatchingPopupInactivityTime.ToInt()
                 m.deviceInfo = CreateObject("roDeviceInfo")
 

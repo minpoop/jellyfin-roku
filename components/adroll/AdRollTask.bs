@@ -1,0 +1,40 @@
+import "pkg:/source/api/baserequest.bs"
+import "pkg:/source/utils/misc.bs"
+
+' Ad Roll: background requests to the Jellyfin Ad Roll server plugin.
+'   state - ad breaks and settings for a video (also tells the server this
+'           app runs its own ad breaks, so the server doesn't send any)
+'   ads   - the next ad item ids from the rotation
+'   done  - a break was played, so the server won't repeat it
+sub init()
+    m.top.functionName = "run"
+end sub
+
+sub run()
+    deviceId = m.global.device.serverDeviceName
+
+    if m.top.mode = "state"
+        req = APIRequest("/AdRoll/State", { "deviceId": deviceId, "overlay": true, "selfManaged": true, "itemId": m.top.itemId })
+        if isValid(req)
+            data = getJson(req)
+            if isValid(data) and type(data) = "roAssociativeArray"
+                m.top.result = data
+            end if
+        end if
+    else if m.top.mode = "ads"
+        ids = []
+        req = APIRequest("/AdRoll/NextAds", { "count": m.top.count })
+        if isValid(req)
+            data = getJson(req)
+            if isValid(data) and type(data) = "roArray"
+                ids = data
+            end if
+        end if
+        m.top.ids = ids
+    else if m.top.mode = "done"
+        req = APIRequest("/AdRoll/BreakDone", { "deviceId": deviceId, "index": m.top.index, "itemId": m.top.itemId })
+        if isValid(req) then postVoid(req)
+    end if
+
+    m.top.finished = true
+end sub

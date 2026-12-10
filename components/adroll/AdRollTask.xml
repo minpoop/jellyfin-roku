@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ad Roll: talks to the Jellyfin Ad Roll server plugin (/AdRoll endpoints). -->
+<component name="AdRollTask" extends="Task">
+  <interface>
+    <!-- "state" | "ads" | "done" -->
+    <field id="mode" type="string" />
+    <field id="itemId" type="string" />
+    <field id="count" type="integer" value="1" />
+    <field id="index" type="integer" value="-1" />
+    <field id="result" type="assocarray" />
+    <field id="ids" type="array" />
+    <field id="finished" type="boolean" alwaysNotify="true" />
+  </interface>
+</component>

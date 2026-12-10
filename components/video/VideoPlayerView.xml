@@ -111,6 +111,17 @@
     <Timer id="leftTenSecondSkipTimer" repeat="true" duration="0.5" />
     <Timer id="rightTenSecondSkipTimer" repeat="true" duration="0.5" />
 
+    <!-- Ad Roll -->
+    <Timer id="adRollTimer" repeat="true" duration="0.5" />
+    <Rectangle id="adRollBadge" visible="false" color="0xFFCC00FF" width="220" height="56" translation="[103, 960]">
+      <Label id="adRollBadgeText" width="220" height="56" horizAlign="center" vertAlign="center" color="0x000000FF" font="font:SmallBoldSystemFont" />
+    </Rectangle>
+    <StandardButton id="adRollSkip" visible="false" height="85" width="300" translation="[1517, 945]" />
+    <Rectangle id="adRollWarn" visible="false" color="0x000000CC" width="220" height="70" translation="[1597, 960]">
+      <Rectangle color="0xFFCC00FF" width="8" height="70" />
+      <Label id="adRollWarnText" width="212" height="70" translation="[8, 0]" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" font="font:MediumSystemFont" />
+    </Rectangle>
+
     <Label id="spinnerPercent" text="0%" visible="false" horizAlign="center" vertAlign="center" height="100" width="100" font="font:SmallBoldSystemFont" />
   </children>
 </component>

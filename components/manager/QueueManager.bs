@@ -384,6 +384,24 @@ sub push(newItem)
     m.queueTypes.push(getItemType(newItem))
 end sub
 
+' Ad Roll: insert items right after the current one
+sub insertAfterCurrent(items)
+    newQueue = []
+    newTypes = []
+    for i = 0 to m.queue.count() - 1
+        newQueue.push(m.queue[i])
+        newTypes.push(m.queueTypes[i])
+        if i = m.position
+            for each item in items
+                newQueue.push(item)
+                newTypes.push(getItemType(item))
+            end for
+        end if
+    end for
+    m.queue = newQueue
+    m.queueTypes = newTypes
+end sub
+
 ' Set the queue position
 sub setPosition(newPosition)
     m.position = newPosition
